@@ -51,8 +51,9 @@ USER appuser
 # OCI labels for GitHub Packages repository linking
 LABEL org.opencontainers.image.source="https://github.com/Sandeep-Hipparagi/context-guard" \
       org.opencontainers.image.description="Dual-layer context health guardrail and state-ledger compression: MCP server, OpenAI-compatible proxy, and Python SDK for agent harnesses" \
-      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.licenses="Apache-2.0" \
       org.opencontainers.image.title="Context Guard" \
+      org.opencontainers.image.url="https://github.com/Sandeep-Hipparagi/context-guard" \
       org.opencontainers.image.version="0.1.0"
 
 # Expose default reverse-proxy port
