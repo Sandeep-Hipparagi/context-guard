@@ -5,7 +5,9 @@ from context_guard.core.models import (
     HealthReport,
     HealthStatus,
     StateLedger,
+    estimate_tokens_fast,
     extract_text_content,
+    sanitize_messages,
 )
 
 __all__ = [
@@ -13,5 +15,7 @@ __all__ = [
     "HealthReport",
     "HealthStatus",
     "StateLedger",
+    "estimate_tokens_fast",
     "extract_text_content",
+    "sanitize_messages",
 ]

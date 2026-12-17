@@ -192,13 +192,13 @@ def test_edge_cases_empty_and_malformed():
     assert system_report.detected_issues == []
 
     # 3. Malformed message dicts
-    malformed_messages = [
+    malformed_messages: list[object] = [
         None,
         {},
         {"invalid_key": "some_value"},
         {"role": 12345, "content": None},
         {"role": "user", "content": 42},
-    ]  # type: ignore[list-item]
+    ]
     malformed_report = evaluator.evaluate(malformed_messages)
     assert malformed_report.status == HealthStatus.GREEN
     assert malformed_report.penalty_score == 0

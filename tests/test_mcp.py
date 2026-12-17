@@ -1,6 +1,7 @@
 """Comprehensive test suite for Context Guard MCP server and tools."""
 
 import pytest
+from mcp.types import CallToolResult, GetPromptResult, TextContent
 
 from context_guard.mcp.server import (
     compress_context_buffer,
@@ -45,6 +46,7 @@ async def test_inspect_context_health_tool():
         "inspect_context_health",
         {"messages": clean_messages},
     )
+    assert isinstance(mcp_result, CallToolResult)
     assert not mcp_result.is_error
     assert mcp_result.structured_content is not None
     assert mcp_result.structured_content["status"] == "🟢 Healthy"
@@ -85,7 +87,9 @@ async def test_compress_context_buffer_tool():
         "compress_context_buffer",
         {"messages": bloated_messages, "preserve_recent_turns": 2},
     )
+    assert isinstance(mcp_result, CallToolResult)
     assert not mcp_result.is_error
+    assert mcp_result.structured_content is not None
     assert mcp_result.structured_content["tokens_saved"] > 0
 
 
@@ -115,7 +119,9 @@ async def test_generate_state_ledger_tool():
         "generate_state_ledger",
         {"messages": messages},
     )
+    assert isinstance(mcp_result, CallToolResult)
     assert not mcp_result.is_error
+    assert mcp_result.structured_content is not None
     assert "Migrate SQLite" in mcp_result.structured_content["state_ledger"]["pinned_goal"]
 
 
@@ -131,6 +137,9 @@ async def test_context_audit_prompt():
 
     # Test via mcp_server.get_prompt
     mcp_prompt = await mcp_server.get_prompt("context_audit", {"recent_turn_count": 4})
+    assert isinstance(mcp_prompt, GetPromptResult)
     assert mcp_prompt.messages is not None
     assert len(mcp_prompt.messages) > 0
-    assert "last 4 turns" in mcp_prompt.messages[0].content.text
+    first_content = mcp_prompt.messages[0].content
+    assert isinstance(first_content, TextContent)
+    assert "last 4 turns" in first_content.text

@@ -1,5 +1,6 @@
 """Core data models for Context Guard health evaluation and state tracking."""
 
+from collections.abc import Sequence
 from enum import Enum
 from typing import Any
 
@@ -60,3 +61,32 @@ def extract_text_content(content: Any) -> str:
                     parts.append(str(text_val))
         return " ".join(parts)
     return str(content)
+
+
+def sanitize_messages(messages: Sequence[Any]) -> list[dict[str, str]]:
+    """Normalize arbitrary message dicts into clean role/content string pairs."""
+    sanitized: list[dict[str, str]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        sanitized.append(
+            {
+                "role": str(msg.get("role", "") or ""),
+                "content": extract_text_content(msg.get("content")),
+            }
+        )
+    return sanitized
+
+
+def estimate_tokens_fast(messages: Sequence[Any]) -> int:
+    """Provide a fast heuristic token counter (~4 characters/token)."""
+    if not messages:
+        return 0
+    total_chars = 0
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role", "") or "")
+        content_str = extract_text_content(msg.get("content"))
+        total_chars += len(role) + len(content_str)
+    return max(0, (total_chars + 3) // 4)

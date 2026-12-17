@@ -16,3 +16,6 @@ class CompressedContext(BaseModel):
     compressed_tokens: int = Field(ge=0)
     compression_ratio: float = Field(ge=0.0)
     token_reduction_pct: float = Field(ge=0.0, le=100.0)
+    compression_applied: bool = True
+    reset_forced: bool = False
+    skip_reason: str | None = None

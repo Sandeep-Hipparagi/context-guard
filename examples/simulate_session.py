@@ -6,14 +6,13 @@ across a multi-turn developer session without requiring an upstream API key.
 """
 
 import asyncio
+import contextlib
 import sys
 from typing import Any
 
 if sys.platform == "win32":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8")
-    except Exception:
-        pass
+    with contextlib.suppress(AttributeError, OSError, ValueError):
+        sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
 
 from context_guard.compressors import ContextCompressor
 from context_guard.core.models import HealthReport

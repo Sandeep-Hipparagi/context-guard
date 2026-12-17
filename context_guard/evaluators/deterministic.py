@@ -1,12 +1,14 @@
 """Deterministic context health evaluator engine."""
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from context_guard.core.models import (
     FailureModeDetail,
     HealthReport,
     HealthStatus,
+    estimate_tokens_fast,
     extract_text_content,
 )
 
@@ -139,20 +141,11 @@ class DeterministicEvaluator:
         cleaned = re.sub(r"[ \t]+", " ", cleaned)
         return cleaned.strip()
 
-    def estimate_tokens(self, messages: list[dict[str, Any]]) -> int:
+    def estimate_tokens(self, messages: Sequence[Any]) -> int:
         """Provide a fast heuristic token counter (~4 characters/token)."""
-        if not messages:
-            return 0
-        total_chars = 0
-        for msg in messages:
-            if not isinstance(msg, dict):
-                continue
-            role = str(msg.get("role", "") or "")
-            content_str = extract_text_content(msg.get("content"))
-            total_chars += len(role) + len(content_str)
-        return max(0, (total_chars + 3) // 4)
+        return estimate_tokens_fast(messages)
 
-    def _normalize_messages(self, messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    def _normalize_messages(self, messages: Sequence[Any]) -> list[dict[str, Any]]:
         """Normalize messages to consistent lowercase roles and string contents."""
         normalized: list[dict[str, Any]] = []
         for idx, m in enumerate(messages):
@@ -502,7 +495,7 @@ class DeterministicEvaluator:
 
     def evaluate(
         self,
-        messages: list[dict[str, str]],
+        messages: Sequence[Any],
         pinned_constraints: list[str] | None = None,
     ) -> HealthReport:
         """Evaluate conversation health and return a standardized HealthReport."""

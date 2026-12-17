@@ -226,3 +226,72 @@ async def test_single_turn_bloated_lines_compression():
     assert len(compressed.recent_raw_turns) == 1
     assert "[repeated 120 times]" in compressed.recent_raw_turns[0]["content"]
     assert "ERROR: connection reset by peer" in compressed.recent_raw_turns[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_short_payload_negative_compression_skipped():
+    """Verify negative-compression guard skips compression when ledger overhead exceeds savings."""
+    compressor = ContextCompressor(preserve_recent_turns=2)
+    messages = [
+        {"role": "user", "content": "Hi"},
+        {"role": "assistant", "content": "Hello!"},
+        {"role": "user", "content": "Status?"},
+        {"role": "assistant", "content": "All good."},
+    ]
+
+    compressed = await compressor.compress(messages, force_reset=False)
+
+    assert compressed.compression_applied is False
+    assert compressed.reset_forced is False
+    assert compressed.skip_reason == "skipped_no_savings"
+    assert compressed.compressed_tokens == compressed.original_tokens
+    assert compressed.token_reduction_pct == 0.0
+    assert compressed.state_ledger_markdown == ""
+    assert len(compressed.recent_raw_turns) == 4
+
+
+@pytest.mark.asyncio
+async def test_red_forced_ledger_reset_and_poisoning_sanitization():
+    """Verify force_reset=True emits clean State Ledger without leaking rejected code patterns."""
+    compressor = ContextCompressor(preserve_recent_turns=3)
+    messages = [
+        {"role": "user", "content": "Scaffold a new microservice API for user authentication."},
+        {
+            "role": "assistant",
+            "content": (
+                "Here is your new service built with Flask:\n\n"
+                "from flask import Flask\napp = Flask(__name__)"
+            ),
+        },
+        {"role": "user", "content": "No, don't use Flask, use FastAPI"},
+        {
+            "role": "assistant",
+            "content": (
+                "Here is the service using Flask:\n\n"
+                "from flask import Flask\napp = Flask(__name__)\n"
+                "@app.route('/users')\ndef users(): return []"
+            ),
+        },
+        {"role": "user", "content": "Stop doing that, I explicitly instructed no Flask."},
+        {
+            "role": "assistant",
+            "content": (
+                "Understood. Here is the Flask setup updated:\n\n"
+                "from flask import Flask\napp = Flask(__name__)"
+            ),
+        },
+    ]
+
+    compressed = await compressor.compress(messages, force_reset=True)
+
+    assert compressed.compression_applied is True
+    assert compressed.reset_forced is True
+    assert compressed.skip_reason == "forced_red_reset"
+    assert "[ACTIVE CONTEXT STATE LEDGER]" in compressed.state_ledger_markdown
+
+    active = compressed.state_ledger.active_state
+    assert "Flask" not in active
+    assert "app" not in active
+    assert "flask" not in [t.lower() for t in active.get("technologies", [])]
+    assert "FastAPI" in active.get("technologies", [])
+    assert "Flask" not in compressed.state_ledger_markdown.split("Active State:")[1]

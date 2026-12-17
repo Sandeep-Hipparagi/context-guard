@@ -1,19 +1,15 @@
 """Model Context Protocol (MCP) server for Context Guard."""
 
+import sys
 from typing import Any, Literal
 
-try:
-    from mcp.server.mcpserver import MCPServer
-
-    FastMCP = MCPServer
-except ImportError:
-    from mcp.server.fastmcp import FastMCP  # type: ignore[no-redef]
+from mcp.server.mcpserver import MCPServer
 
 from context_guard.compressors import ContextCompressor, HeuristicLedgerExtractor
-from context_guard.core.models import extract_text_content
+from context_guard.core.models import sanitize_messages
 from context_guard.evaluators import DeterministicEvaluator
 
-mcp_server = FastMCP(
+mcp_server = MCPServer(
     name="context-guard",
     instructions=(
         "Context Guard MCP Server provides context health inspection, state-ledger extraction, "
@@ -32,11 +28,7 @@ async def inspect_context_health(
 ) -> dict[str, Any]:
     """Evaluate context health and return standardized HealthReport dictionary."""
     evaluator = DeterministicEvaluator()
-    sanitized: list[dict[str, str]] = [
-        {"role": str(m.get("role", "")), "content": extract_text_content(m.get("content"))}
-        for m in messages
-        if isinstance(m, dict)
-    ]
+    sanitized = sanitize_messages(messages)
     report = evaluator.evaluate(sanitized, pinned_constraints=pinned_constraints)
     return report.model_dump()
 
@@ -48,15 +40,12 @@ async def inspect_context_health(
 async def compress_context_buffer(
     messages: list[dict[str, Any]],
     preserve_recent_turns: int = 3,
+    force_reset: bool = False,
 ) -> dict[str, Any]:
     """Compress older turns into State Ledger while preserving recent turns."""
     compressor = ContextCompressor(preserve_recent_turns=preserve_recent_turns)
-    sanitized: list[dict[str, str]] = [
-        {"role": str(m.get("role", "")), "content": extract_text_content(m.get("content"))}
-        for m in messages
-        if isinstance(m, dict)
-    ]
-    compressed = await compressor.compress(sanitized)
+    sanitized = sanitize_messages(messages)
+    compressed = await compressor.compress(sanitized, force_reset=force_reset)
     tokens_saved = max(0, compressed.original_tokens - compressed.compressed_tokens)
     formatted = compressor.format_for_inference(compressed)
 
@@ -68,6 +57,9 @@ async def compress_context_buffer(
         "original_tokens": compressed.original_tokens,
         "compressed_tokens": compressed.compressed_tokens,
         "compression_ratio": compressed.compression_ratio,
+        "compression_applied": compressed.compression_applied,
+        "reset_forced": compressed.reset_forced,
+        "skip_reason": compressed.skip_reason,
     }
 
 
@@ -80,11 +72,7 @@ async def generate_state_ledger(
 ) -> dict[str, Any]:
     """Extract StateLedger and format its markdown representation."""
     extractor = HeuristicLedgerExtractor()
-    sanitized: list[dict[str, str]] = [
-        {"role": str(m.get("role", "")), "content": extract_text_content(m.get("content"))}
-        for m in messages
-        if isinstance(m, dict)
-    ]
+    sanitized = sanitize_messages(messages)
     ledger = await extractor.extract_ledger(sanitized)
     compressor = ContextCompressor()
     markdown = compressor._render_ledger_markdown(ledger)
@@ -128,12 +116,8 @@ def run_mcp_server(transport: Literal["stdio", "sse", "streamable-http"] = "stdi
 
 def main() -> None:
     """Run Context Guard MCP server entrypoint."""
-    import sys
-
-    transport = "stdio"
-    if "--sse" in sys.argv:
-        transport = "sse"
-    run_mcp_server(transport=transport)  # type: ignore[arg-type]
+    transport: Literal["stdio", "sse"] = "sse" if "--sse" in sys.argv else "stdio"
+    run_mcp_server(transport=transport)
 
 
 if __name__ == "__main__":

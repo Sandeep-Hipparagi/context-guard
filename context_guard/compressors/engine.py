@@ -1,6 +1,7 @@
 """Context compressor engine implementing noise stripping and state-ledger compression."""
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 from context_guard.compressors.extractor import (
@@ -8,7 +9,11 @@ from context_guard.compressors.extractor import (
     HeuristicLedgerExtractor,
 )
 from context_guard.compressors.models import CompressedContext
-from context_guard.core.models import StateLedger, extract_text_content
+from context_guard.core.models import (
+    StateLedger,
+    estimate_tokens_fast,
+    sanitize_messages,
+)
 
 ANSI_ESCAPE_PATTERN = re.compile(r"\x1B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])")
 
@@ -27,20 +32,6 @@ PLEASANTRIES_PATTERN = re.compile(
     r"i('d| would) be happy to help (?:you )?with that[!\.]*\s*|"
     r"hello! how can i help you today\??\s*)",
 )
-
-
-def estimate_tokens_fast(messages: list[dict[str, Any]]) -> int:
-    """Fast heuristic token counter (~4 characters/token)."""
-    if not messages:
-        return 0
-    total_chars = 0
-    for msg in messages:
-        if not isinstance(msg, dict):
-            continue
-        role = str(msg.get("role", "") or "")
-        content_str = extract_text_content(msg.get("content"))
-        total_chars += len(role) + len(content_str)
-    return max(0, (total_chars + 3) // 4)
 
 
 def collapse_repeated_lines(text: str, min_repeats: int = 3) -> str:
@@ -178,35 +169,52 @@ class ContextCompressor:
 
     async def compress(
         self,
-        messages: list[dict[str, str]],
+        messages: Sequence[Any],
         existing_ledger: StateLedger | None = None,
+        *,
+        force_reset: bool = False,
     ) -> CompressedContext:
         """Compress message context using state ledger extraction and turn preservation."""
-        original_tokens = estimate_tokens_fast(messages)
+        normalized_messages = sanitize_messages(messages)
+        original_tokens = estimate_tokens_fast(normalized_messages)
 
-        system_messages = [m for m in messages if m.get("role") == "system"]
-        conv_turns = [m for m in messages if m.get("role") != "system"]
-        system_directive = "\n\n".join(
-            extract_text_content(m.get("content")) for m in system_messages if m.get("content")
-        )
+        system_messages = [m for m in normalized_messages if m["role"] == "system"]
+        conv_turns = [m for m in normalized_messages if m["role"] != "system"]
+        system_directive = "\n\n".join(m["content"] for m in system_messages if m["content"])
+
+        preserve = max(0, self.preserve_recent_turns)
+
+        def _unmodified_result(ledger: StateLedger, reason: str) -> CompressedContext:
+            return CompressedContext(
+                system_directive=system_directive,
+                state_ledger=ledger,
+                state_ledger_markdown="",
+                recent_raw_turns=conv_turns,
+                original_tokens=original_tokens,
+                compressed_tokens=original_tokens,
+                compression_ratio=1.0,
+                token_reduction_pct=0.0,
+                compression_applied=False,
+                reset_forced=False,
+                skip_reason=reason,
+            )
 
         # Clean conversation turns with noise stripping and line collapsing
         cleaned_conv = [
-            {
-                "role": str(m.get("role", "")),
-                "content": self.strip_noise(extract_text_content(m.get("content"))),
-            }
-            for m in conv_turns
+            {"role": m["role"], "content": self.strip_noise(m["content"])} for m in conv_turns
         ]
 
-        # Skip ledger extraction if conversation turns are within preservation limit
-        if len(conv_turns) <= self.preserve_recent_turns:
+        # Skip ledger extraction when turns fit within preservation limit unless RED reset forced
+        if len(conv_turns) <= preserve and not force_reset:
             ledger = existing_ledger or await self.extractor.extract_ledger(cleaned_conv)
             temp_payload: list[dict[str, str]] = []
             if system_directive:
                 temp_payload.append({"role": "system", "content": system_directive})
             temp_payload.extend(cleaned_conv)
             compressed_tokens = estimate_tokens_fast(temp_payload)
+
+            if compressed_tokens >= original_tokens:
+                return _unmodified_result(ledger, "skipped_no_savings")
 
             ratio = round(compressed_tokens / original_tokens, 4) if original_tokens > 0 else 1.0
             reduction_pct = round(max(0.0, (1.0 - ratio) * 100), 2) if original_tokens > 0 else 0.0
@@ -220,26 +228,21 @@ class ContextCompressor:
                 compressed_tokens=compressed_tokens,
                 compression_ratio=ratio,
                 token_reduction_pct=reduction_pct,
+                compression_applied=True,
+                reset_forced=False,
+                skip_reason=None,
             )
 
         # Split turns: older turns to compress, recent turns to preserve raw
-        older_turns = conv_turns[: -self.preserve_recent_turns]
-        recent_raw_turns = conv_turns[-self.preserve_recent_turns :]
-
-        cleaned_older = [
-            {
-                "role": str(m.get("role", "")),
-                "content": self.strip_noise(extract_text_content(m.get("content"))),
-            }
-            for m in older_turns
-        ]
-        cleaned_recent = [
-            {
-                "role": str(m.get("role", "")),
-                "content": self.strip_noise(extract_text_content(m.get("content"))),
-            }
-            for m in recent_raw_turns
-        ]
+        if preserve == 0:
+            cleaned_older = cleaned_conv
+            cleaned_recent: list[dict[str, str]] = []
+        elif len(cleaned_conv) <= preserve:
+            cleaned_older = cleaned_conv
+            cleaned_recent = cleaned_conv[-preserve:]
+        else:
+            cleaned_older = cleaned_conv[:-preserve]
+            cleaned_recent = cleaned_conv[-preserve:]
 
         # Extract updated state ledger
         ledger = await self.extractor.extract_ledger(cleaned_older, existing_ledger)
@@ -260,6 +263,10 @@ class ContextCompressor:
         formatted_payload = self.format_for_inference(temp_compressed)
         compressed_tokens = estimate_tokens_fast(formatted_payload)
 
+        # Guard against negative compression unless RED intervention explicitly forces a reset
+        if compressed_tokens >= original_tokens and not force_reset:
+            return _unmodified_result(ledger, "skipped_no_savings")
+
         ratio = round(compressed_tokens / original_tokens, 4) if original_tokens > 0 else 1.0
         reduction_pct = round(max(0.0, (1.0 - ratio) * 100), 2) if original_tokens > 0 else 0.0
 
@@ -272,4 +279,7 @@ class ContextCompressor:
             compressed_tokens=compressed_tokens,
             compression_ratio=ratio,
             token_reduction_pct=reduction_pct,
+            compression_applied=True,
+            reset_forced=force_reset,
+            skip_reason="forced_red_reset" if force_reset else None,
         )
