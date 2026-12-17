@@ -1,0 +1,39 @@
+name: Outer-Loop Fuzz & Regression Audit
+
+"on":
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      max_examples:
+        description: "Hypothesis max_examples for extended fuzzing"
+        required: false
+        default: "500"
+
+jobs:
+  outer-loop-fuzz:
+    name: Extended Property Fuzzing & Latency SLA Audit
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Run extended Hypothesis fuzzing & performance SLA checks
+        env:
+          HYPOTHESIS_MAX_EXAMPLES: ${{ github.event.inputs.max_examples || '500' }}
+        run: |
+          uv run pytest tests/test_invariants_fuzz.py tests/test_benchmarks.py tests/test_contracts.py -v --hypothesis-seed=0

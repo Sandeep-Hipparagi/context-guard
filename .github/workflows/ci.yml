@@ -7,8 +7,8 @@ name: CI
     branches: [main, master]
 
 jobs:
-  test:
-    name: Test (Python ${{ matrix.python-version }})
+  verify:
+    name: Verify (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -32,11 +32,47 @@ jobs:
       - name: Install dependencies
         run: uv sync --extra dev
 
-      - name: Check code quality and formatting
-        run: |
-          uv run ruff check .
-          uv run ruff format --check .
+      - name: Run full verification driver (AST, Architecture, Lint, Types, Tests, Benchmarks)
+        run: uv run python scripts/verify.py
 
-      - name: Run test suite
+      - name: Upload verification artifacts
+        if: always() && matrix.python-version == '3.12'
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-artifacts
+          path: |
+            artifacts/verification-report.md
+            artifacts/verification-report.json
+            artifacts/coverage.json
+          retention-days: 14
+
+  tlc-model-check:
+    name: TLA+ Formal Model Check (TLC)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Cache tla2tools.jar
+        id: cache-tlc
+        uses: actions/cache@v4
+        with:
+          path: .cache/tla2tools.jar
+          key: tla2tools-latest-v1
+
+      - name: Download tla2tools.jar
+        if: steps.cache-tlc.outputs.cache-hit != 'true'
         run: |
-          uv run pytest
+          mkdir -p .cache
+          curl -fsSL -o .cache/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/latest/download/tla2tools.jar
+
+      - name: Run TLC on ContextGuardStateMachine.tla
+        run: |
+          java -XX:+UseParallelGC -cp .cache/tla2tools.jar tlc2.TLC -workers auto -metadir .cache/tlc-meta -config specs/ContextGuardStateMachine.cfg specs/ContextGuardStateMachine.tla

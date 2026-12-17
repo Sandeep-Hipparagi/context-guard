@@ -392,7 +392,7 @@
       <div class="stat-card">
         <div class="stat-label">Recommended Remediation</div>
         <div class="stat-value" style="font-size: 1rem; font-weight: 500;" id="actionVal">Proceed as normal.</div>
-        <div class="stat-subtext" id="issueCount">Detected Issues: 0</div>
+        <div class="stat-subtext" id="issueCount">Active Failure Modes: 0 (0 detections)</div>
       </div>
     </div>
 
@@ -576,15 +576,29 @@ Pending Action: None</div>
       }
 
       // Metrics
+      const saved = metrics.tokens_saved || 0;
       document.getElementById('reductionPct').textContent = (metrics.token_reduction_pct || 0) + "%";
-      document.getElementById('tokensSaved').textContent = `Tokens Saved: ${metrics.tokens_saved || 0}`;
+      const tokensSavedEl = document.getElementById('tokensSaved');
+      if (metrics.reset_forced && saved === 0) {
+        tokensSavedEl.textContent = "Forced RED Reset (0 tokens saved)";
+      } else if (metrics.compression_applied === false) {
+        tokensSavedEl.textContent = "Skipped (no token savings)";
+      } else {
+        tokensSavedEl.textContent = `Tokens Saved: ${saved}`;
+      }
       document.getElementById('tokenCounts').innerHTML = `${metrics.original_tokens || report.estimated_tokens || 0} <span style="font-size: 0.9rem; color: var(--text-muted);">tokens</span>`;
       document.getElementById('compressedTokens').textContent = `Compressed: ${metrics.compressed_tokens || 0} tokens`;
       document.getElementById('actionVal').textContent = report.recommended_action || "Proceed as normal.";
 
       // Failure Modes
       const issues = report.detected_issues || [];
-      document.getElementById('issueCount').textContent = `Detected Issues: ${issues.length}`;
+      const activeModes = metrics.active_failure_modes ?? issues.length;
+      const totalDetections = metrics.total_detections ?? issues.reduce(
+        (acc, item) => acc + ((item.evidence && item.evidence.length) || 0),
+        0
+      );
+      const detWord = totalDetections === 1 ? 'detection' : 'detections';
+      document.getElementById('issueCount').textContent = `Active Failure Modes: ${activeModes} (${totalDetections} ${detWord})`;
 
       const modes = ['poisoning', 'distraction', 'clash', 'confusion'];
       modes.forEach(mode => {

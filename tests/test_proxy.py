@@ -1,6 +1,7 @@
 """Comprehensive test suite for Context Guard FastAPI reverse-proxy middleware."""
 
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
@@ -152,7 +153,7 @@ async def test_yellow_context_automatic_compression():
 async def test_streaming_chat_completion():
     """Verify streaming completion correctly pipes text/event-stream chunks to the caller."""
 
-    async def async_stream():
+    async def async_stream() -> AsyncIterator[bytes]:
         yield b'data: {"choices": [{"delta": {"content": "Hello"}}]}\n\n'
         yield b'data: {"choices": [{"delta": {"content": " World!"}}]}\n\n'
         yield b"data: [DONE]\n\n"
