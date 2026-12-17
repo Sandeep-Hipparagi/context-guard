@@ -116,7 +116,7 @@ uv add context-guards
 docker run -d -p 8080:8080 \
   -e OPENAI_BASE_URL="https://api.groq.com/openai/v1" \
   -e GROQ_API_KEY="gsk_..." \
-  ghcr.io/sandeep-hipparagi/context-guard:v0.1.0
+  ghcr.io/sandeep-hipparagi/context-guard:v0.2.0
 ```
 
 ---
